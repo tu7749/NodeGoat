@@ -1,0 +1,47 @@
+name: SentinelTriage Scan
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reports:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: sentinel-active-scan
+    env:
+      SENTINEL_APP_URL: ${{ vars.SENTINEL_APP_URL }}
+      SEMGREP_SEND_METRICS: "off"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Prepare reports
+        run: |
+          mkdir -p sentinel-output
+          python -m pip install 'semgrep==1.185.0'
+          semgrep scan --config p/default --metrics=off --json --output sentinel-output/semgrep.json .
+      - name: Add existing ZAP reports and application metadata
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import shutil
+          from pathlib import Path
+
+          output = Path("sentinel-output")
+          for path in sorted(Path("security-reports").glob("zap.*")):
+              if path.suffix.lower() in {".xml", ".json"} and path.is_file() and not path.is_symlink():
+                  shutil.copyfile(path, output / path.name)
+          target = os.getenv("SENTINEL_APP_URL", "").strip()
+          if target:
+              (output / "sentinel-target.json").write_text(json.dumps({"target": target}), encoding="utf-8")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sentinel-reports
+          path: sentinel-output/
+          if-no-files-found: error
+          retention-days: 5
